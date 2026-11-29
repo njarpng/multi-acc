@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { Client } = require('discord.js-selfbot-v13');
+const { Client, Options } = require('discord.js-selfbot-v13');
 const { joinVoiceChannel } = require('@discordjs/voice');
 const express = require('express');
 
@@ -41,6 +41,22 @@ const COOLDOWN_MS = 30000; // 30 detik dalam milidetik
 function startClient(token, index) {
   const client = new Client({
     checkUpdate: false,
+    // Batasi cache agar memori tidak bocor (sebelumnya OOM berulang): script ini hanya butuh event pesan baru
+    makeCache: Options.cacheWithLimits({
+      ...Options.defaultMakeCacheSettings,
+      MessageManager: 5,
+      PresenceManager: 0,
+      ReactionManager: 0,
+      GuildMemberManager: 5,
+      UserManager: 50,
+      GuildBanManager: 0,
+      GuildInviteManager: 0,
+      GuildStickerManager: 0,
+      GuildEmojiManager: 0,
+      StageInstanceManager: 0,
+      ThreadManager: 0,
+      ThreadMemberManager: 0,
+    }),
   });
 
   client.on('ready', async () => {
