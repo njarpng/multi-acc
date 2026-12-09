@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { Client, Options } = require('discord.js-selfbot-v13');
-const { joinVoiceChannel } = require('@discordjs/voice');
+const { joinVoiceChannel, entersState, VoiceConnectionStatus } = require('@discordjs/voice');
 const express = require('express');
 
 // Web server kecil agar Railway tetap menjaga aplikasi tetap hidup
@@ -73,7 +73,7 @@ function startClient(token, index) {
         return;
       }
 
-      joinVoiceChannel({
+      const connect = () => joinVoiceChannel({
         channelId: channel.id,
         guildId: guild.id,
         group: client.user.id, // grup unik per akun agar koneksi tidak saling menimpa
@@ -82,6 +82,27 @@ function startClient(token, index) {
         selfMute: toBool(pick(SELF_MUTE, index), true), // Otomatis mute
       });
 
+      const connection = connect();
+      connection.on('stateChange', (o, n) => {
+        console.log(`[Akun #${index + 1}] Voice: ${o.status} -> ${n.status}`);
+      });
+      connection.on('error', (e) => console.error(`[Akun #${index + 1}] Voice error:`, e.message));
+      // Jika terputus/ditendang, coba masuk lagi
+      connection.on(VoiceConnectionStatus.Disconnected, async () => {
+        try {
+          await Promise.race([
+            entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+            entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+          ]);
+        } catch {
+          console.log(`[Akun #${index + 1}] Terputus dari voice, mencoba masuk lagi...`);
+          try { connection.destroy(); } catch {}
+          setTimeout(connect, 5000);
+        }
+      });
+
+      // Jangan klaim berhasil sebelum koneksi benar-benar Ready
+      await entersState(connection, VoiceConnectionStatus.Ready, 30000);
       console.log(`[Akun #${index + 1}] Berhasil masuk ke voice channel: ${channel.name}`);
     } catch (error) {
       console.error(`[Akun #${index + 1}] Gagal bergabung ke voice:`, error.message);
