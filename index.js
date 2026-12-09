@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { Client, Options } = require('discord.js-selfbot-v13');
-const { joinVoiceChannel } = require('@discordjs/voice');
+const { joinVoiceChannel, entersState, VoiceConnectionStatus } = require('@discordjs/voice');
 const express = require('express');
 
 // Web server kecil agar Railway tetap menjaga aplikasi tetap hidup
@@ -73,16 +73,39 @@ function startClient(token, index) {
         return;
       }
 
-      joinVoiceChannel({
-        channelId: channel.id,
-        guildId: guild.id,
-        group: client.user.id, // grup unik per akun agar koneksi tidak saling menimpa
-        adapterCreator: guild.voiceAdapterCreator,
-        selfDeaf: toBool(pick(SELF_DEAF, index), false), // Otomatis deafen
-        selfMute: toBool(pick(SELF_MUTE, index), true), // Otomatis mute
-      });
-
-      console.log(`[Akun #${index + 1}] Berhasil masuk ke voice channel: ${channel.name}`);
+      const connect = async () => {
+        const connection = joinVoiceChannel({
+          channelId: channel.id,
+          guildId: guild.id,
+          group: client.user.id, // grup unik per akun agar koneksi tidak saling menimpa
+          adapterCreator: guild.voiceAdapterCreator,
+          selfDeaf: toBool(pick(SELF_DEAF, index), false),
+          selfMute: toBool(pick(SELF_MUTE, index), true),
+        });
+        connection.on('stateChange', (o, n) => console.log(`[Akun #${index + 1}] Voice: ${o.status} -> ${n.status}`));
+        connection.on('error', (e) => console.error(`[Akun #${index + 1}] Voice error:`, e.message));
+        // Jika terputus/tidak pernah Ready, buang koneksi lalu coba lagi
+        connection.on(VoiceConnectionStatus.Disconnected, async () => {
+          try {
+            await Promise.race([
+              entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+              entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+            ]);
+          } catch {
+            try { connection.destroy(); } catch {}
+            setTimeout(() => connect().catch(() => {}), 5000);
+          }
+        });
+        try {
+          await entersState(connection, VoiceConnectionStatus.Ready, 30000);
+          console.log(`[Akun #${index + 1}] Berhasil masuk ke voice channel: ${channel.name}`);
+        } catch {
+          console.error(`[Akun #${index + 1}] Voice tidak Ready dalam 30 detik, mencoba ulang...`);
+          try { connection.destroy(); } catch {}
+          setTimeout(() => connect().catch(() => {}), 5000);
+        }
+      };
+      await connect();
     } catch (error) {
       console.error(`[Akun #${index + 1}] Gagal bergabung ke voice:`, error.message);
     }
