@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { Client, Options } = require('discord.js-selfbot-v13');
-const { joinVoiceChannel } = require('@discordjs/voice');
+const { joinVoiceChannel, getVoiceConnection, VoiceConnectionStatus, entersState } = require('@discordjs/voice');
 const express = require('express');
 
 // Web server kecil agar Railway tetap menjaga aplikasi tetap hidup
@@ -73,14 +73,44 @@ function startClient(token, index) {
         return;
       }
 
-      joinVoiceChannel({
-        channelId: channel.id,
-        guildId: guild.id,
-        group: client.user.id, // grup unik per akun agar koneksi tidak saling menimpa
-        adapterCreator: guild.voiceAdapterCreator,
-        selfDeaf: toBool(pick(SELF_DEAF, index), false), // Otomatis deafen
-        selfMute: toBool(pick(SELF_MUTE, index), true), // Otomatis mute
-      });
+      const join = () => {
+        const existing = getVoiceConnection(guild.id, client.user.id);
+        if (existing) {
+          try { existing.destroy(); } catch (_) {}
+        }
+        const connection = joinVoiceChannel({
+          channelId: channel.id,
+          guildId: guild.id,
+          group: client.user.id, // grup unik per akun agar koneksi tidak saling menimpa
+          adapterCreator: guild.voiceAdapterCreator,
+          selfDeaf: toBool(pick(SELF_DEAF, index), false), // Otomatis deafen
+          selfMute: toBool(pick(SELF_MUTE, index), true), // Otomatis mute
+        });
+        connection.on('error', (e) => console.error(`[Akun #${index + 1}] Error voice:`, e.message));
+        connection.on(VoiceConnectionStatus.Disconnected, async () => {
+          try {
+            // Coba pulihkan sendiri (pindah channel / reconnect); jika gagal, join ulang
+            await Promise.race([
+              entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+              entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+            ]);
+          } catch (_) {
+            console.log(`[Akun #${index + 1}] Voice terputus, mencoba masuk ulang...`);
+            setTimeout(join, 3000);
+          }
+        });
+        return connection;
+      };
+      join();
+
+      // Pengecekan berkala: jika akun tidak lagi ada di voice channel, masuk ulang
+      setInterval(() => {
+        const currentChannel = guild.voiceStates.cache.get(client.user.id)?.channelId;
+        if (currentChannel !== channel.id) {
+          console.log(`[Akun #${index + 1}] Tidak berada di voice channel, masuk ulang...`);
+          join();
+        }
+      }, 60000);
 
       console.log(`[Akun #${index + 1}] Berhasil masuk ke voice channel: ${channel.name}`);
     } catch (error) {
@@ -133,6 +163,9 @@ function startClient(token, index) {
           }
       }
   });
+
+  client.on('error', (e) => console.error(`[Akun #${index + 1}] Client error:`, e.message));
+  client.on('shardDisconnect', (ev, id) => console.log(`[Akun #${index + 1}] Gateway terputus (kode ${ev && ev.code})`));
 
   client.login(token.trim()).catch((err) => {
     console.error(`[Akun #${index + 1}] Gagal login (Token tidak valid atau diblokir):`, err.message);
