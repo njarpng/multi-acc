@@ -89,7 +89,14 @@ function startClient(token, index) {
   });
 
   // Diagnosa & pemulihan: log saat koneksi gateway putus / sesi tidak valid
-  client.on('shardDisconnect', (ev, id) => console.error(`[Akun #${index + 1}] Gateway terputus (code ${ev && ev.code}, shard ${id})`));
+  client.on('shardDisconnect', (ev, id) => {
+    console.error(`[Akun #${index + 1}] Gateway terputus (code ${ev && ev.code}, shard ${id})`);
+    // 4004 = autentikasi gagal (token ditolak). Library hanya reconnect terus, jadi keluar agar Railway restart dan kegagalan terlihat.
+    if (ev && ev.code === 4004) {
+      console.error(`[Akun #${index + 1}] Token ditolak Discord (4004). Proses keluar agar Railway restart.`);
+      process.exit(1);
+    }
+  });
   client.on('shardReconnecting', (id) => console.log(`[Akun #${index + 1}] Gateway reconnecting (shard ${id})`));
   client.on('shardResume', (id) => console.log(`[Akun #${index + 1}] Gateway resume (shard ${id})`));
   client.on('invalidated', () => console.error(`[Akun #${index + 1}] Sesi di-invalidate Discord (token dicabut/logout). Proses keluar agar Railway restart.`) || process.exit(1));
