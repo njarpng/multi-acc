@@ -88,14 +88,6 @@ function startClient(token, index) {
     }
   });
 
-  // Diagnosa & pemulihan: log saat koneksi gateway putus / sesi tidak valid
-  client.on('shardDisconnect', (ev, id) => console.error(`[Akun #${index + 1}] Gateway terputus (code ${ev && ev.code}, shard ${id})`));
-  client.on('shardReconnecting', (id) => console.log(`[Akun #${index + 1}] Gateway reconnecting (shard ${id})`));
-  client.on('shardResume', (id) => console.log(`[Akun #${index + 1}] Gateway resume (shard ${id})`));
-  client.on('invalidated', () => console.error(`[Akun #${index + 1}] Sesi di-invalidate Discord (token dicabut/logout). Proses keluar agar Railway restart.`) || process.exit(1));
-  client.on('error', (e) => console.error(`[Akun #${index + 1}] Client error:`, e && e.message));
-  client.on('warn', (m) => console.warn(`[Akun #${index + 1}] Warn:`, m));
-
   client.on('messageCreate', async (message) => {
       // 0. Hanya satu akun yang boleh merespons
       if (!RESPONDER_INDEXES.includes(index + 1)) return;
@@ -153,6 +145,3 @@ tokens.forEach((token, index) => {
     startClient(token, index);
   }, index * 5000); // Jeda 5 detik antar akun
 });
-
-process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e && e.message ? e.message : e));
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e && e.message ? e.message : e));
