@@ -3,10 +3,6 @@ const { Client, Options } = require('discord.js-selfbot-v13');
 const { joinVoiceChannel } = require('@discordjs/voice');
 const express = require('express');
 
-// Cegah proses mati karena error tak tertangani (mis. library gagal mem-parse komponen pesan baru Discord)
-process.on('uncaughtException', (err) => console.error('[uncaughtException]', err && err.message ? err.message : err));
-process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err && err.message ? err.message : err));
-
 // Web server kecil agar Railway tetap menjaga aplikasi tetap hidup
 const app = express();
 const PORT = process.env.PORT || 3000;
