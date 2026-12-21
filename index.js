@@ -4,7 +4,7 @@ const { joinVoiceChannel } = require('@discordjs/voice');
 const express = require('express');
 
 // Cegah proses mati karena error tak tertangani (mis. library gagal mem-parse komponen pesan baru Discord)
-process.on('uncaughtException', (err) => console.error('[uncaughtException]', err && err.message ? err.message : err));
+process.on('uncaughtException', (err) => err && /valid MessageComponentType/.test(err.message) ? null : console.error('[uncaughtException]', err && err.message ? err.message : err));
 process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err && err.message ? err.message : err));
 
 // Web server kecil agar Railway tetap menjaga aplikasi tetap hidup
@@ -92,50 +92,60 @@ function startClient(token, index) {
     }
   });
 
-  client.on('messageCreate', async (message) => {
-      // 0. Hanya satu akun yang boleh merespons
-      if (!RESPONDER_INDEXES.includes(index + 1)) return;
+  // Pakai paket mentah ('raw') karena library gagal mem-parse pesan dengan komponen baru Discord
+  // (error "data.type is not a valid MessageComponentType") sehingga 'messageCreate' tidak pernah terpicu untuk pesan itu.
+  const collectText = (node, out) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach((n) => collectText(n, out));
+    if (typeof node.content === 'string') out.push(node.content);
+    if (typeof node.title === 'string') out.push(node.title);
+    if (typeof node.description === 'string') out.push(node.description);
+    if (typeof node.label === 'string') out.push(node.label);
+    collectText(node.components, out);
+    collectText(node.embeds, out);
+  };
 
-      // 1. Pastikan pesan masuk di channel target MILIK akun ini saja (bukan channel akun lain)
-      const myTarget = (pick(TARGET_CHANNEL_ID, index) || '').trim();
-      if (!myTarget || message.channel.id !== myTarget) return;
+  client.on('raw', (packet) => {
+    if (!packet || packet.t !== 'MESSAGE_CREATE' || !packet.d) return;
+    const data = packet.d;
 
-      // 2. Pastikan pengirimnya adalah bot Jockie Music
-      if (!JOCKIE_BOT_ID.map((v) => v.trim()).includes(message.author.id)) return;
+    // 0. Hanya satu akun yang boleh merespons
+    if (!RESPONDER_INDEXES.includes(index + 1)) return;
 
-      // 3. Periksa apakah pesan mengandung embed
-      if (message.embeds.length === 0) return;
+    // 1. Hanya channel target milik akun ini
+    const myTarget = (pick(TARGET_CHANNEL_ID, index) || '').trim();
+    if (!myTarget || data.channel_id !== myTarget) return;
 
-      // Ambil teks dari konten pesan biasa atau dari dalam deskripsi/title embed
-      const contentText = message.content ? message.content.toLowerCase() : "";
-      const embedTitle = message.embeds[0].title ? message.embeds[0].title.toLowerCase() : "";
-      const embedDescription = message.embeds[0].description ? message.embeds[0].description.toLowerCase() : "";
+    // 2. Pengirim harus bot Jockie Music
+    if (!data.author || !JOCKIE_BOT_ID.map((v) => v.trim()).includes(data.author.id)) return;
 
-      // 4. Periksa apakah ada teks "hey wake up" di pesan atau di embed
-      const hasTriggerText = contentText.includes('hey wake up!') || 
-                             embedTitle.includes('are you still here?') || 
-                             embedDescription.includes('are you still here?');
+    // 3-4. Cari teks pemicu di konten, embed, maupun komponen
+    const texts = [];
+    collectText(data.content, texts);
+    if (typeof data.content === 'string') texts.push(data.content);
+    collectText(data.embeds, texts);
+    collectText(data.components, texts);
+    const all = texts.join('\n').toLowerCase();
+    const hasTriggerText = all.includes('hey wake up!') || all.includes('are you still here?');
+    if (!hasTriggerText) return;
 
-      if (hasTriggerText) {
-          const currentTime = Date.now();
-
-          // 5. Cek apakah jeda 30 detik sudah terpenuhi
-          if (currentTime - (lastResponseTimes[index] || 0) >= COOLDOWN_MS) {
-              // Berikan jeda variatif (1-3 detik) sebelum mengirim agar terlihat seperti manusia (mengurangi risiko ban)
-              setTimeout(async () => {
-                  try {
-                      await message.channel.send('yes');
-                      console.log(`[${new Date().toLocaleTimeString()}] [Akun #${index + 1}] Berhasil merespons Jockie Music di: ${message.channel.name}.`);
-                      lastResponseTimes[index] = Date.now(); // Perbarui waktu respons terakhir
-                  } catch (error) {
-                      console.error(`[Akun #${index + 1}] Gagal mengirim pesan di: ${message.channel.name}`, error);
-                  }
-              }, Math.floor(Math.random() * 2000) + 1000); 
-          } else {
-              const timeLeft = Math.ceil((COOLDOWN_MS - (currentTime - (lastResponseTimes[index] || 0))) / 1000);
-              console.log(`Trigger terdeteksi, tetapi dilewati karena cooldown tersisa ${timeLeft} detik.`);
-          }
-      }
+    const currentTime = Date.now();
+    if (currentTime - (lastResponseTimes[index] || 0) >= COOLDOWN_MS) {
+      lastResponseTimes[index] = currentTime; // cegah balasan ganda saat jeda acak berjalan
+      setTimeout(async () => {
+        try {
+          const channel = await client.channels.fetch(data.channel_id);
+          await channel.send('yes');
+          console.log(`[${new Date().toLocaleTimeString()}] [Akun #${index + 1}] Berhasil merespons Jockie Music di: ${channel.name}.`);
+        } catch (error) {
+          lastResponseTimes[index] = 0;
+          console.error(`[Akun #${index + 1}] Gagal mengirim pesan:`, error.message);
+        }
+      }, Math.floor(Math.random() * 2000) + 1000);
+    } else {
+      const timeLeft = Math.ceil((COOLDOWN_MS - (currentTime - (lastResponseTimes[index] || 0))) / 1000);
+      console.log(`Trigger terdeteksi, tetapi dilewati karena cooldown tersisa ${timeLeft} detik.`);
+    }
   });
 
   client.login(token.trim()).catch((err) => {
